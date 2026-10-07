@@ -1,0 +1,457 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ActiveStatus {
+  active
+  inactive
+}
+
+enum TimeSlot {
+  morning
+  afternoon
+}
+
+enum UserRole {
+  administrater
+  moderater
+  student
+  instructor
+}
+
+enum RequestStatus {
+  pending_teacher
+  pending_staff
+  approved
+  in_progress
+  completed
+  rejected
+  partially_approved
+  canceled
+}
+
+enum LabStatus {
+  pending_teacher
+  pending_staff
+  approved
+  rejected
+  used
+  no_show
+  expired
+}
+
+enum EquipmentStatus {
+  pending_teacher
+  pending_staff
+  approved
+  rejected
+  expired
+  picked_up
+  overDue
+  returned
+}
+
+enum EquipmentTagStatus {
+  available
+  borrowed
+  maintenance
+  lost
+  retired
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  profileImage String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  borrowedQTY  Int      @default(0)
+  overDueQTY   Int      @default(0)
+
+  role        UserRole     @default(student)
+  accounts    Account[]
+  bags        BorrowBag[]
+  userProfile UserProfile?
+
+  @@index([role])
+}
+
+model Account {
+  id     String @id @default(uuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  provider          String
+  providerAccountId String
+
+  accessToken  String?
+  refreshToken String?
+  expiresAt    Int?
+  scope        String?
+  tokenType    String?
+  idToken      String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([provider, providerAccountId])
+  @@index([userId, provider])
+}
+
+model EquipmentCategory {
+  id                     String                 @id @default(uuid())
+  title                  String
+  mainImage              String
+  code                   String                 @unique
+  createdAt              DateTime               @default(now())
+  updatedAt              DateTime               @updatedAt
+  status                 ActiveStatus
+  equipmentSubCategories EquipmentSubCategory[]
+  equipmentBookings      EquipmentBooking[]
+}
+
+model EquipmentSubCategory {
+  id             String            @id @default(uuid())
+  title          String
+  code           String            @unique
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  mainCategoryId String
+  mainCategory   EquipmentCategory @relation(fields: [mainCategoryId], references: [id])
+  status         ActiveStatus
+  equipment      Equipment[]
+
+  @@index([mainCategoryId])
+}
+
+model Equipment {
+  id                    String                 @id @default(uuid())
+  mainImage             String
+  title                 String                 @unique
+  description           String?
+  status                ActiveStatus
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  borrowedQty           Int                    @default(0)
+  subCategoryId         String
+  category              EquipmentSubCategory   @relation(fields: [subCategoryId], references: [id])
+  bagEquipmentItems     BagEquipmentItem[]
+  equipmentRequestItems EquipmentRequestItem[]
+  equipmentTags         EquipmentTag[]
+  equipmentSetItems     EquipmentSetItem[]
+  equipmentBookings     EquipmentBooking[]
+
+  @@index([subCategoryId, status])
+}
+
+model EquipmentBooking {
+  id             String          @id @default(uuid())
+  equipmentId    String
+  equipmentTagId String
+  detailId       String
+  bookingDate    DateTime
+  returnDate     DateTime
+  status         EquipmentStatus @default(pending_teacher)
+  createdAt      DateTime        @default(now())
+  expiresAt      DateTime
+
+  equipmentTag        EquipmentTag       @relation(fields: [equipmentTagId], references: [id], onDelete: Cascade)
+  detail              EquipmentDetail    @relation(fields: [detailId], references: [id], onDelete: Cascade)
+  equipment           Equipment          @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  equipmentCategory   EquipmentCategory? @relation(fields: [equipmentCategoryId], references: [id])
+  equipmentCategoryId String?
+
+  @@index([equipmentTagId, bookingDate])
+  @@index([equipmentId, bookingDate])
+  @@index([detailId])
+  @@index([status, expiresAt])
+  @@index([bookingDate, status])
+}
+
+model EquipmentTag {
+  id      String @id @default(uuid())
+  tagCode String @unique
+
+  status EquipmentTagStatus @default(available)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  equipmentId       String
+  equipment         Equipment          @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  equipmentBookings EquipmentBooking[]
+
+  @@index([equipmentId])
+  @@index([status])
+}
+
+model EquipmentSet {
+  id                       String                    @id @default(uuid())
+  title                    String                    @unique
+  status                   ActiveStatus              @default(active)
+  description              String?
+  mainImage                String
+  borrowedQty              Int                       @default(0)
+  updatedAt                DateTime                  @updatedAt
+  createdAt                DateTime                  @default(now())
+  equipmentSetItems        EquipmentSetItem[]
+  bagEquipmentSetItems     BagEquipmentSetItem[]
+  equipmentSetRequestItems EquipmentSetRequestItem[]
+
+  @@index([status])
+}
+
+model EquipmentSetItem {
+  id          String       @id @default(uuid())
+  setId       String
+  set         EquipmentSet @relation(fields: [setId], references: [id], onDelete: Cascade)
+  equipmentId String
+  equipment   Equipment    @relation(fields: [equipmentId], references: [id])
+  quantity    Int          @default(1)
+
+  @@unique([setId, equipmentId])
+  @@index([setId])
+}
+
+model Course {
+  id         String       @id @default(uuid())
+  code       String       @unique
+  label      String
+  usageCount Int          @default(0)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+  status     ActiveStatus
+}
+
+model Laboratory {
+  id            String       @id @default(uuid())
+  name          String
+  labCode       String       @unique
+  totalBorrowed Int
+  status        ActiveStatus
+  image         String
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  labBookings   LabBooking[]
+  bagLabItems   BagLabItem[]
+}
+
+model LabBooking {
+  id           String    @id @default(uuid())
+  laboratoryId String
+  detailId     String
+  bookingDate  DateTime
+  slot         TimeSlot
+  status       LabStatus @default(pending_teacher)
+  createdAt    DateTime  @default(now())
+  expiresAt    DateTime
+
+  detail LabBookingDetail @relation(fields: [detailId], references: [id], onDelete: Cascade)
+
+  laboratory Laboratory @relation(fields: [laboratoryId], references: [id])
+
+  @@index([laboratoryId, slot, bookingDate])
+  @@index([detailId])
+  @@index([status, expiresAt])
+  @@index([bookingDate, slot, status])
+}
+
+model BorrowBag {
+  id                String                @id @default(uuid())
+  itemCount         Int                   @default(0)
+  totalQty          Int                   @default(0)
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  userId            String                @unique
+  owner             User                  @relation(fields: [userId], references: [id])
+  equipmentItems    BagEquipmentItem[]
+  equipmentSetItems BagEquipmentSetItem[]
+  labItems          BagLabItem[]
+}
+
+model BagEquipmentItem {
+  id        String @id @default(uuid())
+  itemCount Int    @default(1)
+
+  bagId String
+  bag   BorrowBag @relation(fields: [bagId], references: [id])
+
+  equipmentId String
+  equipment   Equipment @relation(fields: [equipmentId], references: [id])
+
+  borrowDate DateTime
+  returnDate DateTime
+
+  isSelected Boolean
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([bagId, equipmentId, borrowDate, returnDate])
+  @@index([equipmentId])
+}
+
+model BagEquipmentSetItem {
+  id        String @id @default(uuid())
+  itemCount Int    @default(1)
+
+  bagId String
+  bag   BorrowBag @relation(fields: [bagId], references: [id], onDelete: Cascade)
+
+  equipmentSetId String
+  equipmentSet   EquipmentSet @relation(fields: [equipmentSetId], references: [id], onDelete: Cascade)
+
+  borrowDate DateTime
+  returnDate DateTime
+
+  isSelected Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([bagId, equipmentSetId, borrowDate, returnDate])
+  @@index([equipmentSetId])
+  @@index([bagId])
+}
+
+model BagLabItem {
+  id String @id @default(uuid())
+
+  bagId     String
+  borrowBag BorrowBag @relation(fields: [bagId], references: [id])
+
+  labId      String
+  laboratory Laboratory @relation(fields: [labId], references: [id])
+
+  date       DateTime
+  slot       TimeSlot
+  isSelected Boolean
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([labId, bagId, date, slot])
+  @@index([bagId])
+}
+
+model BorrowRequest {
+  id             String        @id @default(uuid())
+  userId         String
+  fullName       String
+  studentId      String
+  phone          String
+  email          String
+  educationLevel String
+  idCardImage    String
+  status         RequestStatus @default(pending_teacher)
+
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  equipmentDetail   EquipmentDetail?
+  labBookingDetails LabBookingDetail?
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status, createdAt(sort: Desc)])
+}
+
+model EquipmentDetail {
+  id        String          @id @default(uuid())
+  requestId String          @unique
+  request   BorrowRequest   @relation(fields: [requestId], references: [id])
+  status    EquipmentStatus @default(pending_teacher)
+
+  subjectId       String
+  teacherId       String
+  purpose         String  @db.Text
+  additionalItems String? @db.Text
+
+  teacherApprovedAt DateTime?
+  teacherRejectedAt DateTime?
+
+  staffId         String?
+  staffApprovedAt DateTime?
+  staffRejectedAt DateTime?
+
+  // comment
+  rejectReason String? @db.Text
+
+  equipmentRequestItems    EquipmentRequestItem[]
+  equipmentBookings        EquipmentBooking[]
+  equipmentSetRequestItems EquipmentSetRequestItem[]
+
+  @@index([subjectId])
+  @@index([teacherId])
+  @@index([status])
+}
+
+model LabBookingDetail {
+  id        String        @id @default(uuid())
+  requestId String        @unique
+  request   BorrowRequest @relation(fields: [requestId], references: [id])
+
+  status LabStatus @default(pending_teacher)
+
+  subjectId    String
+  teacherId    String
+  usageDetails String  @db.Text
+  memberNames  String  @db.Text
+  rejectReason String? @db.Text
+
+  teacherApprovedAt DateTime?
+  teacherRejectedAt DateTime?
+
+  staffId         String?
+  staffApprovedAt DateTime?
+  staffRejectedAt DateTime?
+
+  labBookings LabBooking[]
+
+  @@index([subjectId])
+  @@index([status])
+  @@index([teacherId])
+}
+
+model EquipmentRequestItem {
+  id          String          @id @default(uuid())
+  detailId    String
+  detail      EquipmentDetail @relation(fields: [detailId], references: [id])
+  equipmentId String
+  equipment   Equipment       @relation(fields: [equipmentId], references: [id])
+  quantity    Int             @default(1)
+
+  @@unique([detailId, equipmentId])
+  @@index([detailId])
+  @@index([equipmentId])
+}
+
+model EquipmentSetRequestItem {
+  id             String          @id @default(uuid())
+  detailId       String
+  detail         EquipmentDetail @relation(fields: [detailId], references: [id])
+  equipmentSetId String
+  equipmentSet   EquipmentSet    @relation(fields: [equipmentSetId], references: [id])
+  quantity       Int             @default(1)
+
+  @@unique([detailId, equipmentSetId])
+  @@index([detailId])
+  @@index([equipmentSetId])
+}
+
+model UserProfile {
+  id             String  @id @default(uuid())
+  userId         String  @unique
+  user           User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName       String?
+  studentId      String?
+  phone          String?
+  educationLevel String?
+  idCardImage    String?
+  email          String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
