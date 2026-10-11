@@ -420,8 +420,10 @@ model EquipmentRequestItem {
   equipmentId String
   equipment   Equipment       @relation(fields: [equipmentId], references: [id])
   quantity    Int             @default(1)
+  borrowDate  DateTime
+  returnDate  DateTime
 
-  @@unique([detailId, equipmentId])
+  @@unique([detailId, equipmentId, borrowDate, returnDate])
   @@index([detailId])
   @@index([equipmentId])
 }
@@ -433,8 +435,10 @@ model EquipmentSetRequestItem {
   equipmentSetId String
   equipmentSet   EquipmentSet    @relation(fields: [equipmentSetId], references: [id])
   quantity       Int             @default(1)
+  borrowDate     DateTime
+  returnDate     DateTime
 
-  @@unique([detailId, equipmentSetId])
+  @@unique([detailId, equipmentSetId, borrowDate, returnDate])
   @@index([detailId])
   @@index([equipmentSetId])
 }
