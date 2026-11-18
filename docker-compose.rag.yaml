@@ -1,7 +1,7 @@
 services:
   worker-rag:
     image: ${WORKER_IMAGE:?Set WORKER_IMAGE in .env to your production image tag}
-    container_name: borrow-worker-rag
+    container_name: ${WORKER_CONTAINER_NAME:-borrow-worker-rag}
     restart: unless-stopped
     init: true
     env_file:

@@ -31,212 +31,146 @@ def sendNotificationToN8n(String status, String stageName, String imageTag, Stri
     }
 }
 
+def deployWorker(String service, String targetEnv, String imageTag) {
+    def rag = service == 'worker-rag'
+    def host = rag ? params.RAG_REMOTE_HOST.trim() : params.WORKER_REMOTE_HOST.trim()
+    def directory = rag ? params.RAG_APP_DIR.trim() : params.WORKER_APP_DIR.trim()
+    def container = rag ? "borrow-worker-rag-${targetEnv}" : "borrow-worker-${targetEnv}"
+    def compose = rag ? 'docker-compose.rag.yaml' : 'docker-compose.worker.yaml'
+    def project = rag ? "borrow-rag-${targetEnv}" : "borrow-worker-${targetEnv}"
+
+    withEnv([
+        "DEPLOY_HOST=${host}", "DEPLOY_DIR=${directory}",
+        "DEPLOY_IMAGE=${env.DOCKER_REPO}:${imageTag}",
+        "DEPLOY_SERVICE=${service}", "DEPLOY_CONTAINER=${container}",
+        "DEPLOY_COMPOSE=${compose}", "DEPLOY_PROJECT=${project}"
+    ]) {
+        sshagent(credentials: [env.SSH_CREDENTIALS_ID]) {
+            sh '''
+                set -eu
+                ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$REMOTE_USER@$DEPLOY_HOST" \
+                    "mkdir -p '$DEPLOY_DIR'"
+                scp -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+                    "$DEPLOY_COMPOSE" "$REMOTE_USER@$DEPLOY_HOST:$DEPLOY_DIR/$DEPLOY_COMPOSE"
+                ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$REMOTE_USER@$DEPLOY_HOST" \
+                    "sh -s -- '$DEPLOY_DIR' '$DEPLOY_IMAGE' '$DEPLOY_SERVICE' '$DEPLOY_PROJECT' '$DEPLOY_CONTAINER'" \
+                    < deploy/worker.sh
+            '''
+        }
+    }
+    sendNotificationToN8n('success', "Deploy ${service} ${targetEnv}", imageTag,
+        container, "${host} (${targetEnv})")
+}
+
 pipeline {
     agent any
 
     options {
         skipDefaultCheckout(true)
+        disableConcurrentBuilds()
     }
 
     environment {
         DOCKER_HUB_CREDENTIALS_ID = 'dockerhub-cred'
-        DOCKER_REPO               = 'poorijak556/borrow-cmm-worker'
-
-        DEV_APP_NAME              = 'borrow-worker-dev'
-        DEV_URL                   = 'Worker Background Service (DEV)'
-
-        PROD_APP_NAME             = 'borrow-worker-prod'
-        PROD_URL                  = 'Worker Background Service (PROD)'
-
-        SSH_CREDENTIALS_ID        = 'remote-deploy-borrow-worker'
-        REMOTE_USER               = 'deploy'
-        REMOTE_HOST_IP            = '192.168.1.58'
-        REMOTE_APP_DIR            = '/home/deploy/apps/borrow-worker'
+        DOCKER_REPO = 'poorijak556/borrow-cmm-worker'
+        SSH_CREDENTIALS_ID = 'remote-deploy-borrow-worker'
+        REMOTE_USER = 'deploy'
     }
 
     parameters {
-        choice(name: 'ACTION', choices: ['Build & Deploy', 'Rollback'], description: 'เลือก Action ที่ต้องการ')
-        string(name: 'ROLLBACK_TAG', defaultValue: '', description: 'สำหรับ Rollback: ใส่ Image Tag ที่ต้องการ (เช่น Git Hash หรือ dev-123)')
-        choice(name: 'ROLLBACK_TARGET', choices: ['dev', 'prod'], description: 'สำหรับ Rollback: เลือกว่าจะ Rollback ที่ Environment ไหน')
+        choice(name: 'ACTION', choices: ['Build & Deploy', 'Rollback'], description: 'เลือก Action')
+        choice(name: 'DEPLOY_SERVICE', choices: ['both', 'worker', 'rag'], description: 'เลือก deploy worker ปกติ, RAG หรือทั้งคู่')
+        string(name: 'WORKER_REMOTE_HOST', defaultValue: '192.168.1.58', description: 'IP/DNS ของ LXC worker ปกติ')
+        string(name: 'RAG_REMOTE_HOST', defaultValue: '192.168.1.59', description: 'IP/DNS ของ LXC RAG (ต้องกรอกเมื่อเลือก rag หรือ both)')
+        string(name: 'WORKER_APP_DIR', defaultValue: '/home/deploy/apps/borrow-worker', description: 'โฟลเดอร์บน LXC worker ที่มี .env ของ environment นี้')
+        string(name: 'RAG_APP_DIR', defaultValue: '/home/deploy/apps/borrow-worker-rag', description: 'โฟลเดอร์บน LXC RAG ที่มี .env ของ environment นี้')
+        string(name: 'ROLLBACK_TAG', defaultValue: '', description: 'Image tag ที่เคย push แล้วสำหรับ rollback')
+        choice(name: 'ROLLBACK_TARGET', choices: ['dev', 'prod'], description: 'Environment สำหรับ rollback')
     }
 
     stages {
-        stage('Checkout') {
-            when { expression { params.ACTION == 'Build & Deploy' } }
+        stage('Validate targets') {
             steps {
-                echo 'Checking out code...'
-                checkout scm
+                script {
+                    def targets = params.DEPLOY_SERVICE == 'both' ? ['worker', 'rag'] : [params.DEPLOY_SERVICE]
+                    targets.each { target ->
+                        def host = target == 'rag' ? params.RAG_REMOTE_HOST.trim() : params.WORKER_REMOTE_HOST.trim()
+                        def directory = target == 'rag' ? params.RAG_APP_DIR.trim() : params.WORKER_APP_DIR.trim()
+                        if (!(host ==~ /[A-Za-z0-9][A-Za-z0-9.-]*/)) {
+                            error "กรุณาระบุ IP/DNS ของ ${target} ใน Build parameters"
+                        }
+                        if (!(directory ==~ /\/[A-Za-z0-9_.\/-]+/)) {
+                            error "APP_DIR ของ ${target} ต้องเป็น absolute path และไม่มีช่องว่าง"
+                        }
+                    }
+                    if (params.ACTION == 'Rollback') {
+                        if (!(params.ROLLBACK_TAG.trim() ==~ /[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}/)) {
+                            error 'กรุณาระบุ ROLLBACK_TAG ที่ถูกต้อง'
+                        }
+                        env.IMAGE_TAG = params.ROLLBACK_TAG.trim()
+                        env.DEPLOY_ENV = params.ROLLBACK_TARGET
+                    } else {
+                        if (!(env.BRANCH_NAME in ['develop', 'main'])) {
+                            error 'Deploy รองรับ branch develop (staging) และ main (production)'
+                        }
+                        env.DEPLOY_ENV = env.BRANCH_NAME == 'main' ? 'prod' : 'dev'
+                    }
+                }
             }
+        }
+
+        stage('Checkout') {
+            steps { checkout scm }
         }
 
         stage('Build & Push Docker Image') {
-            options {
-                retry(3)
-            }
-
             when { expression { params.ACTION == 'Build & Deploy' } }
+            options { retry(3) }
             steps {
                 script {
-                    def imageTag = (env.BRANCH_NAME == 'main') ? sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim() : "dev-${env.BUILD_NUMBER}"
-                    env.IMAGE_TAG = imageTag
-
-                    docker.withRegistry('https://index.docker.io/v1/', DOCKER_HUB_CREDENTIALS_ID) {
-                        echo "Building image: ${DOCKER_REPO}:${env.IMAGE_TAG}"
-                        def customImage = docker.build("${DOCKER_REPO}:${env.IMAGE_TAG}", '--target production .')
-
-                        echo 'Pushing images to Docker Hub...'
-                        customImage.push()
-                        if (env.BRANCH_NAME == 'main') {
-                            customImage.push('latest')
-                        }
+                    if (env.BRANCH_NAME == 'main') {
+                        env.IMAGE_TAG = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+                    } else {
+                        env.IMAGE_TAG = "dev-${env.BUILD_NUMBER}"
                     }
-                }
-            }
-        }
-
-        stage('Deploy to DEV (Remote Server)') {
-            when {
-                expression { params.ACTION == 'Build & Deploy' }
-                branch 'develop'
-            }
-            steps {
-                script {
-                    def deployCmd = """
-                        echo 'Deploying container ${DEV_APP_NAME} on REMOTE server...'
-                        docker pull ${DOCKER_REPO}:${env.IMAGE_TAG}
-                        docker stop ${DEV_APP_NAME} || true
-                        docker rm ${DEV_APP_NAME} || true
-                        docker run -d --name ${DEV_APP_NAME} \\
-                            --env-file ${env.REMOTE_APP_DIR}/.env \\
-                            -e TZ=Asia/Bangkok \\
-                            --restart unless-stopped \\
-                            ${DOCKER_REPO}:${env.IMAGE_TAG}
-                        docker image prune -af || true
-                        docker ps --filter name=${DEV_APP_NAME} --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
-                    """
-
-                    sshagent(credentials: [env.SSH_CREDENTIALS_ID]) {
-                        sh "ssh -o StrictHostKeyChecking=no ${env.REMOTE_USER}@${env.REMOTE_HOST_IP} \"${deployCmd}\""
+                    docker.withRegistry('https://index.docker.io/v1/', env.DOCKER_HUB_CREDENTIALS_ID) {
+                        def image = docker.build("${env.DOCKER_REPO}:${env.IMAGE_TAG}", '--target production .')
+                        image.push()
+                        if (env.BRANCH_NAME == 'main') image.push('latest')
                     }
-                }
-            }
-            post {
-                success {
-                    sendNotificationToN8n('success', 'Deploy to DEV (Remote Server)', env.IMAGE_TAG, env.DEV_APP_NAME, env.DEV_URL)
                 }
             }
         }
 
         stage('Approval for Production') {
-            when {
-                expression { params.ACTION == 'Build & Deploy' }
-                branch 'main'
-            }
+            when { expression { params.ACTION == 'Build & Deploy' && env.DEPLOY_ENV == 'prod' } }
             steps {
                 timeout(time: 1, unit: 'HOURS') {
-                    input message: "Deploy image tag '${env.IMAGE_TAG}' to PRODUCTION (Remote Server: ${REMOTE_HOST_IP})?"
+                    input message: "Deploy ${params.DEPLOY_SERVICE} image '${env.IMAGE_TAG}' to PRODUCTION?"
                 }
             }
         }
 
-        stage('Deploy to PRODUCTION (Remote Server)') {
-            when {
-                expression { params.ACTION == 'Build & Deploy' }
-                branch 'main'
-            }
+        stage('Deploy regular worker') {
+            when { expression { params.DEPLOY_SERVICE in ['worker', 'both'] } }
             steps {
-                script {
-                    def deployCmd = """
-                        echo 'Deploying container ${PROD_APP_NAME} on REMOTE server...'
-                        docker pull ${DOCKER_REPO}:${env.IMAGE_TAG}
-                        docker stop ${PROD_APP_NAME} || true
-                        docker rm ${PROD_APP_NAME} || true
-                        docker run -d --name ${PROD_APP_NAME} \\
-                            --env-file ${env.REMOTE_APP_DIR}/.env \\
-                            -e TZ=Asia/Bangkok \\
-                            --restart unless-stopped \\
-                            ${DOCKER_REPO}:${env.IMAGE_TAG}
-                        docker image prune -af || true
-                        docker ps --filter name=${PROD_APP_NAME} --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
-                    """
-
-                    sshagent(credentials: [env.SSH_CREDENTIALS_ID]) {
-                        sh "ssh -o StrictHostKeyChecking=no ${env.REMOTE_USER}@${env.REMOTE_HOST_IP} \"${deployCmd}\""
-                    }
-                }
-            }
-            post {
-                success {
-                    sendNotificationToN8n('success', 'Deploy to PRODUCTION (Remote Server)', env.IMAGE_TAG, env.PROD_APP_NAME, env.PROD_URL)
-                }
+                script { deployWorker('worker', env.DEPLOY_ENV, env.IMAGE_TAG) }
             }
         }
 
-        stage('Execute Rollback (Remote)') {
-            when { expression { params.ACTION == 'Rollback' } }
+        stage('Deploy RAG worker') {
+            when { expression { params.DEPLOY_SERVICE in ['rag', 'both'] } }
             steps {
-                script {
-                    if (params.ROLLBACK_TAG.trim().isEmpty()) {
-                        error "เมื่อเลือก Rollback กรุณาระบุ 'ROLLBACK_TAG'"
-                    }
-
-                    def targetAppName = (params.ROLLBACK_TARGET == 'dev') ? DEV_APP_NAME : PROD_APP_NAME
-                    def targetUrl = (params.ROLLBACK_TARGET == 'dev') ? DEV_URL : PROD_URL
-                    def imageToDeploy = "${DOCKER_REPO}:${params.ROLLBACK_TAG.trim()}"
-
-                    echo "ROLLING BACK ${params.ROLLBACK_TARGET.toUpperCase()} on REMOTE server to image: ${imageToDeploy}"
-
-                    def deployCmd = """
-                        docker pull ${imageToDeploy}
-                        docker stop ${targetAppName} || true
-                        docker rm ${targetAppName} || true
-                        docker run -d --name ${targetAppName} \\
-                            --env-file ${env.REMOTE_APP_DIR}/.env \\
-                            -e TZ=Asia/Bangkok \\
-                            --restart unless-stopped \\
-                            ${imageToDeploy}
-                        docker image prune -af || true
-                    """
-
-                    sshagent(credentials: [env.SSH_CREDENTIALS_ID]) {
-                        sh "ssh -o StrictHostKeyChecking=no ${env.REMOTE_USER}@${env.REMOTE_HOST_IP} \"${deployCmd}\""
-                    }
-                }
-            }
-            post {
-                success {
-                    script {
-                        def targetAppName = (params.ROLLBACK_TARGET == 'dev') ? env.DEV_APP_NAME : env.PROD_APP_NAME
-                        def targetUrl = (params.ROLLBACK_TARGET == 'dev') ? env.DEV_URL : env.PROD_URL
-                        sendNotificationToN8n('success', "Rollback ${params.ROLLBACK_TARGET.toUpperCase()}", params.ROLLBACK_TAG, targetAppName, targetUrl)
-                    }
-                }
+                script { deployWorker('worker-rag', env.DEPLOY_ENV, env.IMAGE_TAG) }
             }
         }
     }
 
     post {
-        always {
-            script {
-                if (params.ACTION == 'Build & Deploy') {
-                    echo 'Cleaning up Docker images and build cache on agent...'
-                    try {
-                        sh """
-                            docker image rm -f ${DOCKER_REPO}:${env.IMAGE_TAG} || true
-                            docker image rm -f ${DOCKER_REPO}:latest || true
-                            docker system prune -f || true
-                            docker builder prune -f || true
-                        """
-                    } catch (err) {
-                        echo 'Could not clean up images, but continuing...'
-                    }
-                }
-                echo 'Cleaning up workspace...'
-                cleanWs()
-            }
-        }
+        always { cleanWs() }
         failure {
-            sendNotificationToN8n('failed', 'Pipeline Failed', 'N/A', 'N/A', 'N/A')
+            sendNotificationToN8n('failed', 'Pipeline Failed', env.IMAGE_TAG ?: 'N/A',
+                params.DEPLOY_SERVICE ?: 'N/A', env.DEPLOY_ENV ?: 'N/A')
         }
     }
 }
