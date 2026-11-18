@@ -40,6 +40,7 @@ enum LabStatus {
   approved
   rejected
   used
+  completed
   no_show
   expired
 }
@@ -145,6 +146,7 @@ model Equipment {
   equipmentTags         EquipmentTag[]
   equipmentSetItems     EquipmentSetItem[]
   equipmentBookings     EquipmentBooking[]
+  documents             documents[]
 
   @@index([subCategoryId, status])
 }
@@ -239,6 +241,7 @@ model Laboratory {
   updatedAt     DateTime     @updatedAt
   labBookings   LabBooking[]
   bagLabItems   BagLabItem[]
+  documents     documents[]
 }
 
 model LabBooking {
@@ -458,4 +461,126 @@ model UserProfile {
   updatedAt DateTime @updatedAt
 
   @@index([userId])
+}
+
+enum DocumentStatus {
+  UPLOADED
+  QUEUED
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum ProcessingBatchStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum SourceType {
+  TEXT
+  OCR
+  IMAGE_DESCRIPTION
+}
+
+enum DocumentsType {
+  MANUFACTURER_MANUAL
+  ADMIN_NOTE
+}
+
+model documents {
+  id                        String                      @id @unique @default(uuid())
+  title                     String
+  originalFilename          String
+  storageKey                String
+  mimeType                  String
+  sizeBytes                 BigInt
+  fileHash                  String
+  pageCount                 Int?
+  embeddingModel            String                      @default("jina-embeddings-v4")
+  documentType              DocumentsType               @default(MANUFACTURER_MANUAL)
+  equipmentId               String?
+  equipment                 Equipment?                  @relation(fields: [equipmentId], references: [id])
+  labId                     String?
+  laboratory                Laboratory?                 @relation(fields: [labId], references: [id])
+  status                    DocumentStatus              @default(UPLOADED)
+  createdAt                 DateTime                    @default(now())
+  updatedAt                 DateTime                    @updatedAt
+  documentsChunks           documents_chunk[]
+  documentProcessingBatches document_processing_batch[]
+
+  @@unique([storageKey])
+  @@index([fileHash])
+  @@index([status, createdAt])
+  @@index([equipmentId])
+  @@index([labId])
+}
+
+model documents_chunk {
+  id             String                @id @unique @default(uuid())
+  documentId     String
+  document       documents             @relation(references: [id], fields: [documentId], onDelete: Cascade)
+  chunkIndex     Int
+  content        String
+  embeddingText  String
+  tokenCount     Int
+  pageStart      Int
+  pageEnd        Int
+  sourceMetadata Json?
+  sourceType     SourceType            @default(TEXT)
+  embedding      Unsupported("vector(1024)")
+  createdAt      DateTime              @default(now())
+
+  @@unique([documentId, pageStart, pageEnd, chunkIndex])
+  @@index([documentId])
+}
+
+model document_processing_batch {
+  id           String                @id @default(uuid())
+  documentId   String
+  document     documents             @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  pageStart    Int
+  pageEnd      Int
+  status       ProcessingBatchStatus @default(PENDING)
+  errorCode    String?
+  errorMessage String?
+  skippedPages Int[]                 @default([])
+  completedAt  DateTime?
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
+
+  @@unique([documentId, pageStart, pageEnd])
+  @@index([documentId, status])
+}
+
+enum ConversationMessageRole {
+  USER
+  ASSISTANT
+}
+
+model conversations {
+  id        String                  @id @default(uuid())
+  title     String                  @default("บทสนทนาใหม่")
+  summary   String?
+  createdAt DateTime                @default(now())
+  updatedAt DateTime                @updatedAt
+  messages  conversation_messages[]
+
+  @@index([updatedAt, id])
+}
+
+model conversation_messages {
+  id              String                  @id @default(uuid())
+  conversationId  String
+  conversation    conversations           @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sequence        Int                     @unique @default(autoincrement())
+  role            ConversationMessageRole
+  content         String
+  clientRequestId String?
+  sources         Json?
+  createdAt       DateTime                @default(now())
+
+  @@unique([conversationId, clientRequestId, role])
+  @@index([conversationId, sequence])
 }

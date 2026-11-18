@@ -1,0 +1,18 @@
+services:
+  worker:
+    image: ${WORKER_IMAGE:?Set WORKER_IMAGE in .env to your production image tag}
+    container_name: borrow-worker
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      TZ: Asia/Bangkok
+    command: ["node", "dist/src/main.js"]
+    stop_grace_period: 5m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

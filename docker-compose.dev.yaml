@@ -25,6 +25,32 @@ services:
     networks:
       - borrow-api-network
 
+  worker-rag:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: builder
+    container_name: borrow-worker-rag
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ./src:/app/src
+      - ./prisma:/app/prisma
+      - /app/node_modules
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: development
+      CHOKIDAR_USEPOLLING: "true"
+      TZ: Asia/Bangkok
+    command: >
+      sh -c "
+        npx prisma generate &&
+        npm run dev:rag
+      "
+    networks:
+      - borrow-api-network
+
 networks:
   borrow-api-network:
     external: true

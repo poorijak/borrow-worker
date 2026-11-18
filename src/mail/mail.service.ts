@@ -193,6 +193,7 @@ export class MailService {
         });
 
         console.log(`Approval link for ${email}:`, approvalLink);
+        console.log(token);
 
         const response = await this.resend.emails.send({
           from: this.from,

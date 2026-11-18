@@ -8,11 +8,14 @@
     "format": "prettier --write \"src/**/*.ts\"",
     "start": "nest start",
     "dev": "nest start --watch",
+    "dev:rag": "nest start --watch --entryFile main-rag",
     "start:prod": "node dist/src/main",
+    "start:prod:rag": "node dist/src/main-rag",
     "lint": "eslint \"src/**/*.ts\" --fix"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.966.0",
+    "@huggingface/tokenizers": "^0.2.0",
     "@nestjs/bullmq": "^12.0.0",
     "@nestjs/common": "^11.0.1",
     "@nestjs/config": "^4.0.2",
@@ -32,7 +35,8 @@
     "reflect-metadata": "^0.2.2",
     "resend": "^6.9.2",
     "rxjs": "^7.8.1",
-    "sharp": "^0.34.5"
+    "sharp": "^0.34.5",
+    "unpdf": "^2.2.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
