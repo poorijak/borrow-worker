@@ -54,4 +54,4 @@ services:
 networks:
   borrow-api-network:
     external: true
-    name: borrow-api_borrow-api-network
+    name: borrow-network

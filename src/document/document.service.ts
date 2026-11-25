@@ -19,7 +19,11 @@ export class DocumentService {
     private readonly embed: EmbeddingService,
   ) {}
 
-  async processDocument(documentId: string) {
+  async processDocument(
+    documentId: string,
+    onProgress: (percent: number) => Promise<void>,
+    jobId?: string,
+  ) {
     const document = await this.prisma.documents.findUniqueOrThrow({
       where: { id: documentId },
     });
@@ -28,11 +32,6 @@ export class DocumentService {
         where: { id: documentId },
         data: { status: 'PROCESSING' },
       });
-      if (document.embeddingModel !== 'jina-embeddings-v4') {
-        throw new Error(
-          `Unsupported embedding model: ${document.embeddingModel}`,
-        );
-      }
       const content = await this.r2.download(document.storageKey);
       const pageCount = await this.pdf.getPageTotal(content);
 
@@ -105,7 +104,17 @@ export class DocumentService {
           const result: (DocumentChunk & { embedding: number[] })[] = [];
 
           for (const chunk of chunks) {
-            const embedding = await this.embed.jinaEmbedding(chunk.content);
+            const embedding = await this.embed.jinaEmbedding(
+              chunk.content,
+              {
+                jobId,
+                documentId,
+                chunkIndex: chunk.chunkIndex,
+                pageStart: chunk.pageStart,
+                pageEnd: chunk.pageEnd,
+              },
+              document.embeddingModel,
+            );
 
             result.push({
               ...chunk,
@@ -162,6 +171,13 @@ export class DocumentService {
                     .map((page) => page.pageNumber),
                 },
               });
+
+              const completed =
+                await this.prisma.document_processing_batch.count({
+                  where: { documentId, status: 'COMPLETED' },
+                });
+
+              await onProgress(Math.floor((completed / batches.length) * 100));
             },
             { timeout: 30_000 },
           );

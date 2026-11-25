@@ -1,6 +1,6 @@
 # borrow-worker
 
-## Deploy on separate servers
+## Optional manual deployment with Compose
 
 Both workers use the same production image. Each Compose file starts a different
 entry point:
@@ -61,48 +61,45 @@ These files do not mount source code or `node_modules` and do not start database
 Redis, or migrations. Prisma Client is generated when the image is built. To
 deploy an update, set the new image tag in `.env`, then run `pull` and `up -d` again.
 
-## One Jenkins pipeline, two LXC targets
+## Jenkins deployment to two LXC targets
 
-The `Jenkinsfile` builds and pushes one production image, then deploys that tag
-to the selected LXC targets over SSH. No additional Jenkins job is needed.
+The pipeline builds and pushes one image, then uses SSH to run
+`docker pull`, `docker stop`, `docker rm`, and `docker run` on each selected LXC.
+It does not use Compose, scp, a separate deployment script, or release env files.
 
-1. Install Docker Engine and Docker Compose v2 on both LXC servers. The `deploy`
-   user must be able to run Docker. Log in to the registry there if required.
-2. Create the application directories and their `.env` files on each server.
-   Use separate directories and `.env` files for staging and production.
-3. In Jenkins, use **Build with Parameters**:
-   - `DEPLOY_SERVICE`: `worker`, `rag`, or `both`.
-   - `WORKER_REMOTE_HOST`: existing worker LXC; defaults to `192.168.1.58`.
-   - `RAG_REMOTE_HOST`: enter the new RAG LXC's IP or DNS name.
-   - `WORKER_APP_DIR` / `RAG_APP_DIR`: directories containing that environment's
-     `.env`. The pipeline uploads the matching Compose file automatically.
-   Both LXC targets use the Jenkins credential `remote-deploy-borrow-worker`.
-   Add its public key to `/home/deploy/.ssh/authorized_keys` on both servers.
+| Target | Default LXC | Container on develop | Entry point |
+| --- | --- | --- | --- |
+| worker | 192.168.1.58 | borrow-worker-dev | dist/src/main.js |
+| rag | 192.168.1.59 | borrow-worker-rag-dev | dist/src/main-rag.js |
 
-`develop` deploys staging (`dev`); `main` deploys production (`prod`) after the
-existing approval step. The regular container retains the existing names
-`borrow-worker-dev` / `borrow-worker-prod`. RAG uses
-`borrow-worker-rag-dev` / `borrow-worker-rag-prod`.
+Prepare Docker and the application's `.env` on each server. Both servers use the
+Jenkins SSH credential `remote-deploy-borrow-worker`; add its public key to
+`/home/deploy/.ssh/authorized_keys` on each server. The `deploy` user must be able
+to run Docker. Log in to the image registry there if required.
 
-The target directories must contain the correct application secrets before
-deployment. Jenkins does not copy `.env` from its workspace. It checks the
-Compose configuration and pulls the new image before replacing a running
-container. A matching legacy `docker run` container is stopped and recreated
-under Compose. The two deploy stages run sequentially; if one fails, previously
-deployed targets remain on their deployed versions.
+In **Build with Parameters**, select `DEPLOY_SERVICE=worker`, `rag`, or `both`.
+Set `WORKER_REMOTE_HOST` / `RAG_REMOTE_HOST` to the LXC addresses and
+`WORKER_APP_DIR` / `RAG_APP_DIR` to the directories containing their `.env` files.
+Jenkins reads the existing `.env` on the LXC; it does not upload application secrets.
+
+`develop` deploys staging (`dev`). `main` deploys production (`prod`) after the
+existing approval step. Use the correct hosts and separate env directories for
+each environment. Production container names end in `-prod` instead of `-dev`.
+
+The pipeline pulls the image before stopping the old container. Existing
+containers with the target name, including Compose-created containers, are
+replaced by `docker run`. The two deploy stages run sequentially; if one fails,
+the other target is not automatically rolled back.
 
 For rollback, select `ACTION=Rollback`, set `ROLLBACK_TAG` and `ROLLBACK_TARGET`,
-and choose which service(s) to roll back. Checkout still runs to obtain the
-deployment files, but image building is skipped.
+and choose which service(s) to roll back. Image building is skipped.
 
-After a successful deployment, `.release-worker.env` or
-`.release-worker-rag.env` records the deployed image and container name. For
-manual operations, use the same Compose project as Jenkins, for example:
+Inspect the deployed workers directly:
 
 ```bash
-docker compose --env-file .env --env-file .release-worker.env -p borrow-worker-dev -f docker-compose.worker.yaml ps
-docker compose --env-file .env --env-file .release-worker-rag.env -p borrow-rag-dev -f docker-compose.rag.yaml logs -f worker-rag
+docker logs -f borrow-worker-dev
+docker logs -f borrow-worker-rag-dev
 ```
 
-The deployment wait verifies that the container starts, not that a queue job has
-completed. Inspect worker logs to verify Redis connections and queue consumers.
+The pipeline checks that the container is running immediately after startup.
+Inspect logs to verify application startup, Redis connections, and queue consumers.

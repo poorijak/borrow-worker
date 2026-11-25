@@ -12,10 +12,18 @@ export class RagProcessor extends WorkerHost {
   }
 
   async process(job: Job<{ documentId: string }>) {
+    await job.updateProgress(0);
+
     const { documentId } = job.data;
     this.logger.log(
       `Processing job ${job.id} (${job.name}) for documentId: ${documentId}`,
     );
-    return this.documentService.processDocument(documentId);
+    return this.documentService.processDocument(
+      documentId,
+      async (percent) => {
+        await job.updateProgress(percent);
+      },
+      job.id,
+    );
   }
 }

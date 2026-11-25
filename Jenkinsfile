@@ -36,25 +36,26 @@ def deployWorker(String service, String targetEnv, String imageTag) {
     def host = rag ? params.RAG_REMOTE_HOST.trim() : params.WORKER_REMOTE_HOST.trim()
     def directory = rag ? params.RAG_APP_DIR.trim() : params.WORKER_APP_DIR.trim()
     def container = rag ? "borrow-worker-rag-${targetEnv}" : "borrow-worker-${targetEnv}"
-    def compose = rag ? 'docker-compose.rag.yaml' : 'docker-compose.worker.yaml'
-    def project = rag ? "borrow-rag-${targetEnv}" : "borrow-worker-${targetEnv}"
+    def entryPoint = rag ? 'dist/src/main-rag.js' : 'dist/src/main.js'
 
     withEnv([
         "DEPLOY_HOST=${host}", "DEPLOY_DIR=${directory}",
         "DEPLOY_IMAGE=${env.DOCKER_REPO}:${imageTag}",
-        "DEPLOY_SERVICE=${service}", "DEPLOY_CONTAINER=${container}",
-        "DEPLOY_COMPOSE=${compose}", "DEPLOY_PROJECT=${project}"
+        "DEPLOY_CONTAINER=${container}", "DEPLOY_ENTRY=${entryPoint}"
     ]) {
         sshagent(credentials: [env.SSH_CREDENTIALS_ID]) {
             sh '''
                 set -eu
-                ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$REMOTE_USER@$DEPLOY_HOST" \
-                    "mkdir -p '$DEPLOY_DIR'"
-                scp -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
-                    "$DEPLOY_COMPOSE" "$REMOTE_USER@$DEPLOY_HOST:$DEPLOY_DIR/$DEPLOY_COMPOSE"
-                ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$REMOTE_USER@$DEPLOY_HOST" \
-                    "sh -s -- '$DEPLOY_DIR' '$DEPLOY_IMAGE' '$DEPLOY_SERVICE' '$DEPLOY_PROJECT' '$DEPLOY_CONTAINER'" \
-                    < deploy/worker.sh
+                ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$REMOTE_USER@$DEPLOY_HOST" "
+                    set -eu
+                    test -f '$DEPLOY_DIR/.env'
+                    docker pull '$DEPLOY_IMAGE'
+                    docker stop --time 300 '$DEPLOY_CONTAINER' || true
+                    docker rm '$DEPLOY_CONTAINER' || true
+                    docker run -d --name '$DEPLOY_CONTAINER' --init --env-file '$DEPLOY_DIR/.env' --restart unless-stopped --stop-timeout 300 -e NODE_ENV=production -e TZ=Asia/Bangkok --log-opt max-size=10m --log-opt max-file=3 '$DEPLOY_IMAGE' node '$DEPLOY_ENTRY'
+                    docker inspect --format '{{.State.Running}}' '$DEPLOY_CONTAINER' | grep -qx true
+                    docker ps --filter 'name=$DEPLOY_CONTAINER'
+                "
             '''
         }
     }

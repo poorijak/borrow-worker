@@ -78,6 +78,7 @@ model User {
   accounts    Account[]
   bags        BorrowBag[]
   userProfile UserProfile?
+  conversations conversations[]
 
   @@index([role])
 }
@@ -489,6 +490,11 @@ enum DocumentsType {
   ADMIN_NOTE
 }
 
+enum EmbeddingModel {
+  JINA_CLIP_V2
+  JINA_EMBEDDINGS_V4
+}
+
 model documents {
   id                        String                      @id @unique @default(uuid())
   title                     String
@@ -498,7 +504,7 @@ model documents {
   sizeBytes                 BigInt
   fileHash                  String
   pageCount                 Int?
-  embeddingModel            String                      @default("jina-embeddings-v4")
+  embeddingModel            EmbeddingModel              @default(JINA_EMBEDDINGS_V4)
   documentType              DocumentsType               @default(MANUFACTURER_MANUAL)
   equipmentId               String?
   equipment                 Equipment?                  @relation(fields: [equipmentId], references: [id])
@@ -561,6 +567,9 @@ enum ConversationMessageRole {
 
 model conversations {
   id        String                  @id @default(uuid())
+  // Legacy rooms may have no owner; the database CHECK requires one for new/updated rows.
+  userId    String?
+  user      User?                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   title     String                  @default("บทสนทนาใหม่")
   summary   String?
   createdAt DateTime                @default(now())
@@ -568,6 +577,7 @@ model conversations {
   messages  conversation_messages[]
 
   @@index([updatedAt, id])
+  @@index([userId, updatedAt, id])
 }
 
 model conversation_messages {
