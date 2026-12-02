@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from 'prisma/prisma.service';
 import { Resend } from 'resend';
 import { generateBorrowEmailHtml } from '../template/email/generateMail';
+import { mergeLabBookings } from '../common/libs/utils';
 
 @Injectable()
 export class MailService {
@@ -66,13 +67,16 @@ export class MailService {
     if (!request) return;
 
     const { equipmentDetail, labBookingDetails } = request;
+    const labCount = mergeLabBookings(
+      labBookingDetails?.labBookings ?? [],
+    ).length;
 
     const hasEquipment = Boolean(
       (equipmentDetail?.equipmentRequestItems?.length ?? 0) > 0 ||
       (equipmentDetail?.equipmentSetRequestItems?.length ?? 0) > 0,
     );
 
-    const hasLab = Boolean((labBookingDetails?.labBookings?.length ?? 0) > 0);
+    const hasLab = labCount > 0;
     const hasBoth = hasEquipment && hasLab;
 
     const teacherEmails = new Map<
@@ -187,9 +191,7 @@ export class MailService {
           equipmentCount: data.hasEquipment
             ? (equipmentDetail?.equipmentRequestItems.length ?? 0)
             : 0,
-          labCount: data.hasLab
-            ? (labBookingDetails?.labBookings.length ?? 0)
-            : 0,
+          labCount: data.hasLab ? labCount : 0,
         });
 
         console.log(`Approval link for ${email}:`, approvalLink);
