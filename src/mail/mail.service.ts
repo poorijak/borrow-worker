@@ -181,6 +181,10 @@ export class MailService {
 
         const approvalLink = `${frontendUrl}/approve/${token}`;
 
+        const equipmentCount =
+          (equipmentDetail?.equipmentRequestItems.length ?? 0) +
+          (equipmentDetail?.equipmentSetRequestItems.length ?? 0);
+
         const emailHtml = await generateBorrowEmailHtml({
           approvalLink,
           fullName: request.fullName,
@@ -188,9 +192,7 @@ export class MailService {
           email: request.email,
           phone: request.phone,
           educationLevel: request.educationLevel,
-          equipmentCount: data.hasEquipment
-            ? (equipmentDetail?.equipmentRequestItems.length ?? 0)
-            : 0,
+          equipmentCount: data.hasEquipment ? equipmentCount : 0,
           labCount: data.hasLab ? labCount : 0,
         });
 
